@@ -1,0 +1,17 @@
+# OS metadata files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE directories
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs & temporary files
+*.log
+*.tmp
+
+# Optional Node dependencies if ever added later
+node_modules/

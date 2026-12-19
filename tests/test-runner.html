@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Crossword Generator Automated Tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 24px; background: #faf8f4; color: #1a1917; }
+    h1 { font-family: Georgia, serif; margin-top: 0; }
+    .summary { padding: 12px 16px; border-radius: 6px; font-weight: 700; margin-bottom: 16px; }
+    .pass { background: #dcf4e2; color: #165934; }
+    .fail { background: #ffe4e4; color: #b02a37; }
+    pre { background: #fff; border: 1px solid #e2ddd3; padding: 16px; border-radius: 8px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Crossword Generator &amp; State Test Suite</h1>
+  <div id="summary" class="summary">Running tests…</div>
+  <pre id="output"></pre>
+
+  <script src="../data/words-fallback.js"></script>
+  <script src="../src/prng.js"></script>
+  <script src="../src/generator.js"></script>
+  <script src="../src/state.js"></script>
+  <script>
+    (async function () {
+      'use strict';
+
+      const outputEl = document.getElementById('output');
+      const summaryEl = document.getElementById('summary');
+      const lines = [];
+      let passed = 0;
+      let failed = 0;
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || 'Assertion failed');
+      }
+
+      function assertStrictEqual(a, b, msg) {
+        if (a !== b) throw new Error((msg ? msg + ': ' : '') + 'Expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a));
+      }
+
+      function assertDeepEqual(a, b, msg) {
+        const sa = JSON.stringify(a);
+        const sb = JSON.stringify(b);
+        if (sa !== sb) throw new Error((msg ? msg + ': ' : '') + 'Deep equality failed');
+      }
+
+      function test(name, fn) {
+        try {
+          fn();
+          passed++;
+          lines.push('PASS  ' + name);
+        } catch (err) {
+          failed++;
+          lines.push('FAIL  ' + name + '\n      ' + (err && err.message ? err.message : err));
+        }
+      }
+
+      const generator = window.Crossword.generator;
+      const stateMod = window.Crossword.state;
+
+      let words = window.Crossword.FALLBACK_WORDS;
+      let fetchedJson = null;
+      try {
+        const res = await fetch('../data/words.json', { cache: 'no-store' });
+        if (res.ok) {
+          fetchedJson = await res.json();
+          words = fetchedJson;
+        }
+      } catch (_err) {
+        // file:// fallback
+      }
+
+      test('Dataset has ~40 unique valid words and matches fallback', () => {
+        assert(words.length >= 40 && words.length <= 50, 'Expected ~40 words, got ' + words.length);
+        const normalized = generator.normalizeEntries(words);
+        assertStrictEqual(normalized.length, words.length, 'Invalid or duplicate words found');
+        if (fetchedJson) {
+          assertDeepEqual(fetchedJson, window.Crossword.FALLBACK_WORDS, 'words.json and words-fallback.js differ');
+        }
+      });
+
+      test('Determinism: same seed produces byte-identical puzzles', () => {
+        const p1 = generator.generatePuzzle(words, { seed: 1001 });
+        const p2 = generator.generatePuzzle(words, { seed: 1001 });
+        assertStrictEqual(p1.ok, true);
+        assertDeepEqual(p1, p2);
+      });
+
+      test('Diversity: 20 consecutive seeds produce 20 distinct layouts', () => {
+        const sigs = new Set();
+        for (let seed = 1001; seed <= 1020; seed++) {
+          const p = generator.generatePuzzle(words, { seed });
+          assertStrictEqual(p.ok, true);
+          const sig = p.clues.across.concat(p.clues.down)
+            .map((c) => c.word + '@' + c.row + ',' + c.col + c.direction[0])
+            .join('|');
+          sigs.add(sig);
+        }
+        assertStrictEqual(sigs.size, 20, 'Expected 20 distinct layouts');
+      });
+
+      test('Stress test: 100 consecutive seeds all produce valid, connected, collision-free 10-15 word grids', () => {
+        let minPlaced = Infinity;
+        let maxPlaced = -Infinity;
+        let totalIntersections = 0;
+
+        for (let seed = 1001; seed < 1101; seed++) {
+          const puzzle = generator.generatePuzzle(words, { seed, minWords: 10, maxWords: 15 });
+          assertStrictEqual(puzzle.ok, true, 'Seed ' + seed + ' failed');
+          assert(puzzle.stats.wordCount >= 10 && puzzle.stats.wordCount <= 15, 'Seed ' + seed + ' count ' + puzzle.stats.wordCount);
+          assertStrictEqual(puzzle.stats.warning, null, 'Seed ' + seed + ' warning: ' + puzzle.stats.warning);
+          const validation = generator.validatePuzzle(puzzle);
+          assertStrictEqual(validation.valid, true, 'Seed ' + seed + ' invalid: ' + validation.errors.join('; '));
+          minPlaced = Math.min(minPlaced, puzzle.stats.wordCount);
+          maxPlaced = Math.max(maxPlaced, puzzle.stats.wordCount);
+          totalIntersections += puzzle.stats.intersectionCount;
+        }
+        lines.push('      [100 seeds verified: wordCount ' + minPlaced + '-' + maxPlaced + ', avg intersections ' + (totalIntersections / 100).toFixed(1) + ']');
+      });
+
+      test('Standard crossword numbering: reading order & shared start numbers', () => {
+        const puzzle = generator.generatePuzzle(words, { seed: 1007 });
+        assertStrictEqual(puzzle.ok, true);
+        let expectedNum = 1;
+        for (let r = 0; r < puzzle.rows; r++) {
+          for (let c = 0; c < puzzle.cols; c++) {
+            const cell = puzzle.grid[r][c];
+            if (!cell) continue;
+            const sa = puzzle.clues.across.find((w) => w.row === r && w.col === c);
+            const sd = puzzle.clues.down.find((w) => w.row === r && w.col === c);
+            if (sa || sd) {
+              assertStrictEqual(cell.number, expectedNum);
+              if (sa) assertStrictEqual(sa.number, expectedNum);
+              if (sd) assertStrictEqual(sd.number, expectedNum);
+              expectedNum++;
+            } else {
+              assertStrictEqual(cell.number, null);
+            }
+          }
+        }
+      });
+
+      test('Failure recovery: sparse dataset triggers graceful partial fallback with warning', () => {
+        const sparse = [
+          { word: 'APPLE', clue: 'Fruit' },
+          { word: 'PEAR', clue: 'Another fruit' },
+          { word: 'PLUM', clue: 'Purple fruit' },
+          { word: 'QZXJ', clue: 'Unconnectable' },
+          { word: 'VWKY', clue: 'Also unconnectable' }
+        ];
+        const puzzle = generator.generatePuzzle(sparse, { seed: 42, minWords: 5, maxWords: 5 });
+        assertStrictEqual(puzzle.ok, true);
+        assert(puzzle.stats.wordCount >= 2 && puzzle.stats.wordCount < 5);
+        assert(typeof puzzle.stats.warning === 'string' && puzzle.stats.warning.length > 0);
+        assertStrictEqual(generator.validatePuzzle(puzzle).valid, true);
+      });
+
+      test('Failure recovery: disjoint word list returns structured error cleanly', () => {
+        const disjoint = [
+          { word: 'ABC', clue: '1' },
+          { word: 'DEF', clue: '2' },
+          { word: 'GHI', clue: '3' }
+        ];
+        const result = generator.generatePuzzle(disjoint, { seed: 99, minWords: 2, maxWords: 3 });
+        assertStrictEqual(result.ok, false);
+        assert(typeof result.error === 'string' && result.error.length > 0);
+      });
+
+      test('Game state: NYT-style Backspace, typing advance, Space toggle, and Check Puzzle', () => {
+        const puzzle = generator.generatePuzzle(words, { seed: 1001 });
+        const game = stateMod.createGameState(puzzle);
+        const firstClue = game.getActiveClue();
+        const cells = game.getClueCells(firstClue);
+
+        game.inputLetter('a');
+        assertStrictEqual(game.entries[cells[0].row][cells[0].col], 'A');
+        assertDeepEqual(game.getActiveCell(), cells[1]);
+
+        game.inputLetter('z');
+        assertStrictEqual(game.entries[cells[1].row][cells[1].col], 'Z');
+        assertDeepEqual(game.getActiveCell(), cells[2]);
+
+        // NYT Backspace on EMPTY cell -> steps back to cells[1] and clears it
+        game.handleBackspace();
+        assertDeepEqual(game.getActiveCell(), cells[1]);
+        assertStrictEqual(game.entries[cells[1].row][cells[1].col], '');
+
+        // NYT Backspace on FILLED cell -> clears in place and STAYS on cells[0]
+        game.selectCell(cells[0].row, cells[0].col);
+        game.handleBackspace();
+        assertStrictEqual(game.entries[cells[0].row][cells[0].col], '');
+        assertDeepEqual(game.getActiveCell(), cells[0]);
+
+        // Space / click toggle on intersection
+        let inter = null;
+        for (let r = 0; r < puzzle.rows && !inter; r++) {
+          for (let c = 0; c < puzzle.cols && !inter; c++) {
+            const cell = puzzle.grid[r][c];
+            if (cell && cell.acrossId && cell.downId) inter = { row: r, col: c };
+          }
+        }
+        assert(inter, 'Expected intersection cell');
+        game.selectCell(inter.row, inter.col, { preferredDirection: 'across' });
+        assertStrictEqual(game.getDirection(), 'across');
+        game.toggleDirection();
+        assertStrictEqual(game.getDirection(), 'down');
+        game.selectCell(inter.row, inter.col, { toggleIfSame: true });
+        assertStrictEqual(game.getDirection(), 'across');
+
+        // Fill all cells -> solved
+        for (let r = 0; r < puzzle.rows; r++) {
+          for (let c = 0; c < puzzle.cols; c++) {
+            if (puzzle.grid[r][c]) game.entries[r][c] = puzzle.grid[r][c].solution;
+          }
+        }
+        const solved = game.checkPuzzle();
+        assertStrictEqual(solved.isSolved, true);
+
+        // Introduce 1 mistake -> detected
+        game.entries[cells[0].row][cells[0].col] = puzzle.grid[cells[0].row][cells[0].col].solution === 'X' ? 'Y' : 'X';
+        const errCheck = game.checkPuzzle();
+        assertStrictEqual(errCheck.isSolved, false);
+        assertStrictEqual(errCheck.incorrect, 1);
+      });
+
+      outputEl.textContent = lines.join('\n');
+      summaryEl.textContent = failed === 0
+        ? 'ALL ' + passed + ' TESTS PASSED (JSON source: ' + (fetchedJson ? 'data/words.json' : 'fallback') + ')'
+        : failed + ' FAILED, ' + passed + ' PASSED';
+      summaryEl.className = 'summary ' + (failed === 0 ? 'pass' : 'fail');
+      document.title = (failed === 0 ? 'PASS: ' : 'FAIL: ') + passed + ' passed, ' + failed + ' failed';
+    })();
+  </script>
+</body>
+</html>

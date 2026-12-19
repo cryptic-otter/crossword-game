@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crossword Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="masthead">
+      <div class="masthead-brand">
+        <h1 class="masthead-title">The Daily Generator</h1>
+        <div class="masthead-meta">
+          <span id="seed-label" class="meta-pill">Seed #1001</span>
+          <span id="meta-label" class="meta-text">Loading puzzle…</span>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-check" type="button" class="btn btn-secondary">Check Puzzle</button>
+        <button id="btn-new" type="button" class="btn btn-primary">Generate New Puzzle</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner is-hidden" role="status" aria-live="polite"></div>
+
+    <main class="workspace">
+      <section class="board-column" aria-label="Crossword puzzle board">
+        <div class="active-clue-bar" aria-live="polite">
+          <span id="active-clue-tag" class="active-clue-tag"></span>
+          <span id="active-clue-text" class="active-clue-text">Click any square to begin solving.</span>
+        </div>
+
+        <div class="grid-frame">
+          <div
+            id="crossword-grid"
+            class="crossword-grid"
+            role="grid"
+            tabindex="0"
+            aria-label="Crossword grid"
+          ></div>
+        </div>
+
+        <p class="keyboard-hint">
+          <strong>Tips:</strong> Type letters to fill · <kbd>Backspace</kbd> clears (NYT-style) ·
+          <kbd>Space</kbd> or click again to switch Across/Down · <kbd>Tab</kbd> jumps clues
+        </p>
+      </section>
+
+      <aside class="clues-column" aria-label="Crossword clues">
+        <div class="clue-panel">
+          <h2 class="clue-heading">Across</h2>
+          <ol id="across-clues" class="clue-list"></ol>
+        </div>
+
+        <div class="clue-panel">
+          <h2 class="clue-heading">Down</h2>
+          <ol id="down-clues" class="clue-list"></ol>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Plain defer scripts so index.html works seamlessly via file:// OR a local HTTP server -->
+  <script src="data/words-fallback.js" defer></script>
+  <script src="src/prng.js" defer></script>
+  <script src="src/generator.js" defer></script>
+  <script src="src/state.js" defer></script>
+  <script src="src/ui.js" defer></script>
+  <script src="src/app.js" defer></script>
+</body>
+</html>
