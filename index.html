@@ -6,22 +6,42 @@
   <title>Crossword Studio</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-theme="all">
   <div class="page-shell">
     <header class="masthead">
-      <div class="masthead-brand">
-        <h1 class="masthead-title">The Daily Generator</h1>
-        <div class="masthead-meta">
-          <span id="seed-label" class="meta-pill">Seed #1001</span>
-          <span id="meta-label" class="meta-text">Loading puzzle…</span>
+      <div class="masthead-top">
+        <div class="masthead-brand">
+          <h1 class="masthead-title">The Daily Generator</h1>
+          <div class="masthead-meta">
+            <span id="seed-label" class="meta-pill">Seed #—</span>
+            <span id="meta-label" class="meta-text">Loading puzzle…</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="btn-check" type="button" class="btn btn-secondary">Check Puzzle</button>
+          <button id="btn-new" type="button" class="btn btn-primary">Generate New Puzzle</button>
         </div>
       </div>
 
-      <div class="controls">
-        <button id="btn-check" type="button" class="btn btn-secondary">Check Puzzle</button>
-        <button id="btn-new" type="button" class="btn btn-primary">Generate New Puzzle</button>
+      <div class="theme-bar">
+        <span class="theme-bar-label">Theme</span>
+        <div id="theme-switcher" class="theme-switcher" role="tablist" aria-label="Puzzle theme">
+          <button type="button" class="theme-tab is-selected" role="tab" aria-selected="true" data-theme-id="all">All Sports</button>
+          <button type="button" class="theme-tab" role="tab" aria-selected="false" data-theme-id="nba">NBA</button>
+          <button type="button" class="theme-tab" role="tab" aria-selected="false" data-theme-id="nfl">NFL</button>
+          <button type="button" class="theme-tab" role="tab" aria-selected="false" data-theme-id="mlb">MLB</button>
+        </div>
       </div>
     </header>
+
+    <div id="confirm-banner" class="confirm-banner is-hidden" role="alert">
+      <span id="confirm-message" class="confirm-message"></span>
+      <div class="confirm-actions">
+        <button id="btn-confirm-switch" type="button" class="btn btn-primary btn-sm">Switch Theme</button>
+        <button id="btn-cancel-switch" type="button" class="btn btn-secondary btn-sm">Keep Playing</button>
+      </div>
+    </div>
 
     <div id="status-banner" class="status-banner is-hidden" role="status" aria-live="polite"></div>
 
@@ -63,7 +83,7 @@
   </div>
 
   <!-- Plain defer scripts so index.html works seamlessly via file:// OR a local HTTP server -->
-  <script src="data/words-fallback.js" defer></script>
+  <script src="data/themes-fallback.js" defer></script>
   <script src="src/prng.js" defer></script>
   <script src="src/generator.js" defer></script>
   <script src="src/state.js" defer></script>

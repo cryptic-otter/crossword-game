@@ -1,11 +1,17 @@
 /*
- * Deterministic Crossword Grid Generator & Integrity Validator.
+ * Deterministic Crossword Grid Generator & Integrity Validator (v2 — Dense NYT Mini Engine).
  *
- * Placement Failure Recovery Pipeline:
- *   Tier 1: Deferred retry passes (words without valid placements are retried after other words add new letters)
- *   Tier 2: Dictionary spillover (draws additional unused candidates from the shuffled word pool)
- *   Tier 3: Deterministic multi-attempt restarts with rotated anchor words & sub-seeds (Best-of-K selection)
- *   Tier 4: Graceful bounding-box relaxation (17x17 -> 25x25) and structured warning/error fallback
+ * Dense Crossing-First Pipeline & Failure Recovery:
+ *   - Global Crossing-First Step Selection: at each step, scans remaining candidate words to
+ *     prioritize 2+ word intersections and zero bounding-box expansion (tight interlocking webs).
+ *   - Tier 1 (Implicit Deferred Retries): unplaceable words remain in the pool and are
+ *     re-evaluated on every subsequent step as new letters open up.
+ *   - Tier 2 (Pool Spillover): for large pools (e.g. All Sports), spills over to reserve words
+ *     if the active working slice reaches a fixed point below targetCount.
+ *   - Tier 3 (Best-of-K Restarts): runs up to maxAttempts deterministic sub-seeds with rotated
+ *     anchors and keeps the highest-density layout among up to sampleValidLayouts valid grids.
+ *   - Tier 4 (Graceful Relaxation & Fallback): relaxes maxGridSize (11 -> 13) if needed, and
+ *     returns the best valid partial layout with a warning (or structured error if < 2 words).
  */
 (function (root, factory) {
   'use strict';
@@ -21,13 +27,14 @@
 
   const DEFAULT_OPTIONS = {
     seed: 1001,
-    minWords: 10,
-    maxWords: 15,
-    maxGridSize: 17,
-    relaxedGridSize: 25,
-    maxAttempts: 25,
-    relaxedAttempts: 10,
-    sampleValidLayouts: 5
+    minWords: 8,
+    maxWords: 12,
+    maxGridSize: 11,
+    relaxedGridSize: 13,
+    maxAttempts: 35,
+    relaxedAttempts: 12,
+    sampleValidLayouts: 18,
+    workingPoolSize: 105
   };
 
   /**
@@ -77,7 +84,7 @@
 
     /**
      * Checks whether placing `word` at (row, col) in `direction` is valid with
-     * zero adjacent-letter collisions, and computes its deterministic score.
+     * zero adjacent-letter collisions, and computes its dense-packing score.
      */
     function evaluatePlacement(word, row, col, direction) {
       const dr = direction === 'down' ? 1 : 0;
@@ -86,7 +93,10 @@
       const endRow = row + (len - 1) * dr;
       const endCol = col + (len - 1) * dc;
 
-      // Bounding box guard
+      const currentHeight = placedWords.length === 0 ? 0 : maxRow - minRow + 1;
+      const currentWidth = placedWords.length === 0 ? 0 : maxCol - minCol + 1;
+      const currentArea = currentHeight * currentWidth;
+
       const nextMinRow = placedWords.length === 0 ? row : Math.min(minRow, row);
       const nextMaxRow = placedWords.length === 0 ? endRow : Math.max(maxRow, endRow);
       const nextMinCol = placedWords.length === 0 ? col : Math.min(minCol, col);
@@ -98,7 +108,7 @@
         return null;
       }
 
-      // End-cap clearance: cell immediately before start and after end must be empty
+      // End-cap clearance: cells immediately before start and after end must be empty
       if (cells.has(key(row - dr, col - dc))) return null;
       if (cells.has(key(row + len * dr, col + len * dc))) return null;
 
@@ -110,7 +120,6 @@
         const existing = cells.get(key(r, c));
 
         if (existing) {
-          // Letter must match and must not already belong to a word in the same direction
           if (existing.char !== word[i]) return null;
           if (direction === 'across' && existing.acrossId !== null) return null;
           if (direction === 'down' && existing.downId !== null) return null;
@@ -125,33 +134,59 @@
         }
       }
 
-      // Every word after the anchor must cross at least one existing word
+      // Connectivity: every word after the anchor must cross at least one existing word
       if (placedWords.length > 0 && intersections === 0) {
         return null;
       }
 
-      const area = nextHeight * nextWidth;
+      const nextArea = nextHeight * nextWidth;
+      const areaDelta = placedWords.length === 0 ? 0 : nextArea - currentArea;
       const aspectPenalty = Math.abs(nextWidth - nextHeight);
+
+      // Strongly reward multi-word crossings (2+ intersections), zero box growth, and 5-7 letter early scaffolding
+      const crossingScore = intersections === 1 ? 10 : intersections * 46 + 34;
+      const noGrowthBonus = areaDelta === 0 ? 24 : 0;
+      const earlyScaffoldBonus = placedWords.length < 4 ? Math.min(len, 7) * 3.5 : 0;
       const balanceBonus =
         (direction === 'across' && acrossCount < downCount) ||
         (direction === 'down' && downCount < acrossCount)
-          ? 3
+          ? 4
           : 0;
 
-      const score = intersections * 12 - area * 0.5 - aspectPenalty * 2 + balanceBonus;
+      const score =
+        crossingScore +
+        noGrowthBonus +
+        earlyScaffoldBonus +
+        balanceBonus -
+        nextArea * 0.85 -
+        areaDelta * 1.35 -
+        aspectPenalty * 3.2;
 
       return {
         row,
         col,
         direction,
         intersections,
+        areaDelta,
         score
       };
     }
 
+    function isBetterPlacement(candidate, currentBest) {
+      if (!currentBest) return true;
+      if (candidate.score !== currentBest.score) {
+        return candidate.score > currentBest.score;
+      }
+      if (candidate.intersections !== currentBest.intersections) {
+        return candidate.intersections > currentBest.intersections;
+      }
+      if (candidate.row !== currentBest.row) return candidate.row < currentBest.row;
+      if (candidate.col !== currentBest.col) return candidate.col < currentBest.col;
+      return candidate.direction < currentBest.direction;
+    }
+
     /**
      * Finds the highest-scoring valid placement for a candidate word.
-     * Uses deterministic tie-breaking on (row, col, direction).
      */
     function findBestPlacement(word) {
       const seenPositions = new Set();
@@ -186,16 +221,6 @@
       }
 
       return best;
-    }
-
-    function isBetterPlacement(candidate, currentBest) {
-      if (!currentBest) return true;
-      if (candidate.score !== currentBest.score) {
-        return candidate.score > currentBest.score;
-      }
-      if (candidate.row !== currentBest.row) return candidate.row < currentBest.row;
-      if (candidate.col !== currentBest.col) return candidate.col < currentBest.col;
-      return candidate.direction < currentBest.direction;
     }
 
     /**
@@ -262,6 +287,7 @@
         cols,
         minRow,
         minCol,
+        filledCells: cells.size,
         wordCount: placedWords.length,
         acrossCount,
         downCount,
@@ -274,10 +300,9 @@
      */
     function finalize(seed, attempts, warning) {
       const metrics = getMetrics();
-      const { rows, cols } = metrics;
+      const { rows, cols, filledCells } = metrics;
       const grid = Array.from({ length: rows }, () => Array(cols).fill(null));
 
-      // Shift placed words into 0-based coordinates and index start cells
       const shiftedWords = placedWords.map((pw) => ({
         internalId: pw.internalId,
         word: pw.word,
@@ -300,7 +325,6 @@
         else downByStart.set(sk, w);
       }
 
-      // Populate grid cells
       for (const [k, cell] of cells.entries()) {
         const parts = k.split(',');
         const r = Number(parts[0]) - minRow;
@@ -315,7 +339,6 @@
         };
       }
 
-      // Assign standard crossword clue numbers in top-to-bottom, left-to-right reading order
       let nextNumber = 1;
       const acrossClues = [];
       const downClues = [];
@@ -369,6 +392,11 @@
         }
       }
 
+      const area = rows * cols;
+      const wordCount = shiftedWords.length;
+      const fillRatio = area > 0 ? filledCells / area : 0;
+      const crossingsPerWord = wordCount > 0 ? (2 * totalIntersections) / wordCount : 0;
+
       return {
         ok: true,
         seed,
@@ -380,10 +408,13 @@
           down: downClues
         },
         stats: {
-          wordCount: shiftedWords.length,
+          wordCount,
           acrossCount: acrossClues.length,
           downCount: downClues.length,
+          filledCells,
+          fillRatio: Number(fillRatio.toFixed(3)),
           intersectionCount: totalIntersections,
+          crossingsPerWord: Number(crossingsPerWord.toFixed(2)),
           attempts,
           warning: warning || null
         }
@@ -400,96 +431,141 @@
   }
 
   /**
-   * Runs one deterministic layout attempt using Tier 1 (deferred retry passes)
-   * and Tier 2 (full dictionary spillover).
+   * Runs one deterministic crossing-first attempt:
+   *  - Anchors with a compact 5-7 letter word.
+   *  - On every step, evaluates ALL remaining candidates in the working slice and strongly
+   *    prioritizes 2+ word intersections while preserving seeded variety across puzzles.
+   *  - Automatically spills over into reserve words (Tier 2) if needed.
    */
-  function runSingleAttempt(entries, attemptIndex, attemptSeed, targetCount, maxGridSize) {
+  function runSingleAttempt(entries, attemptIndex, attemptSeed, targetCount, maxWords, maxGridSize, workingPoolSize) {
     const rng = prng.createRng(attemptSeed);
     const shuffled = rng.shuffle(entries);
 
-    // Prefer anchors of length >= 5 (more intersection hooks) rotated deterministically per attempt
-    const anchorCandidates = shuffled.filter((e) => e.word.length >= 5);
-    const anchorPool = anchorCandidates.length > 0 ? anchorCandidates : shuffled;
+    // Prefer 5-7 letter anchors that fit comfortably inside compact grids and expose rich vowels/consonants
+    const idealAnchors = shuffled.filter((e) => e.word.length >= 5 && e.word.length <= 7);
+    const fallbackAnchors = shuffled.filter((e) => e.word.length <= maxGridSize);
+    const anchorPool =
+      idealAnchors.length > 0 ? idealAnchors : fallbackAnchors.length > 0 ? fallbackAnchors : shuffled;
     const anchor = anchorPool[attemptIndex % anchorPool.length];
 
-    // Remaining words sorted slightly longer-first within deterministic shuffled buckets
-    const remaining = shuffled.filter((e) => e.word !== anchor.word);
+    const allRemaining = shuffled.filter((e) => e.word !== anchor.word && e.word.length <= maxGridSize);
+    const activePool = allRemaining.slice(0, workingPoolSize);
+    const spillover = allRemaining.slice(workingPoolSize);
+    let spilloverLoaded = false;
 
     const board = createBoard(maxGridSize);
     board.commitPlacement(anchor, {
       row: 0,
       col: 0,
-      direction: 'across',
+      direction: attemptIndex % 2 === 0 ? 'across' : 'down',
       intersections: 0,
+      areaDelta: 0,
       score: 0
     });
 
-    // Split remaining pool into initial slice + spillover reserve (Tier 2)
-    const initialSliceSize = Math.min(remaining.length, Math.max(targetCount * 2, 20));
-    let activeQueue = remaining.slice(0, initialSliceSize);
-    const spillover = remaining.slice(initialSliceSize);
-    let spilloverCursor = 0;
+    while (board.getMetrics().wordCount < targetCount && activePool.length > 0) {
+      const candidates = [];
 
-    function runDeferredPasses(initialCandidates) {
-      let queue = initialCandidates.slice();
-
-      while (queue.length > 0 && board.getMetrics().wordCount < targetCount) {
-        let placedThisPass = 0;
-        const deferred = [];
-
-        for (let i = 0; i < queue.length; i++) {
-          if (board.getMetrics().wordCount >= targetCount) break;
-          const entry = queue[i];
-          const placement = board.findBestPlacement(entry.word);
-          if (placement) {
-            board.commitPlacement(entry, placement);
-            placedThisPass++;
-          } else {
-            // Tier 1: Defer word to retry after subsequent words open new letters
-            deferred.push(entry);
-          }
+      for (let i = 0; i < activePool.length; i++) {
+        const entry = activePool[i];
+        const placement = board.findBestPlacement(entry.word);
+        if (placement) {
+          candidates.push({
+            poolIndex: i,
+            entry,
+            placement
+          });
         }
-
-        // Fixed point reached: a full pass made zero progress
-        if (placedThisPass === 0) {
-          return deferred;
-        }
-        queue = deferred;
       }
 
-      return [];
-    }
-
-    // Run Tier 1 passes on the initial candidate slice
-    let leftoverDeferred = runDeferredPasses(activeQueue);
-
-    // Tier 2: Spillover — if below targetCount and unused dictionary words remain, draw more
-    while (board.getMetrics().wordCount < targetCount && spilloverCursor < spillover.length) {
-      const batch = spillover.slice(spilloverCursor, spilloverCursor + 10);
-      spilloverCursor += batch.length;
-      const combined = batch.concat(leftoverDeferred);
-      const beforeCount = board.getMetrics().wordCount;
-      leftoverDeferred = runDeferredPasses(combined);
-      if (board.getMetrics().wordCount === beforeCount && spilloverCursor >= spillover.length) {
+      if (candidates.length === 0) {
+        // Tier 2: Spill over into remaining reserve pool if working slice stalled
+        if (!spilloverLoaded && spillover.length > 0) {
+          spilloverLoaded = true;
+          for (let s = 0; s < spillover.length; s++) {
+            activePool.push(spillover[s]);
+          }
+          continue;
+        }
         break;
       }
+
+      candidates.sort(function (a, b) {
+        if (b.placement.score !== a.placement.score) {
+          return b.placement.score - a.placement.score;
+        }
+        if (b.placement.intersections !== a.placement.intersections) {
+          return b.placement.intersections - a.placement.intersections;
+        }
+        return a.entry.word < b.entry.word ? -1 : a.entry.word > b.entry.word ? 1 : 0;
+      });
+
+      // Multi-crossing moves take strong priority; sample deterministically among top near-tied moves for variety
+      const bestMove = candidates[0];
+      let chosen = bestMove;
+
+      if (bestMove.placement.intersections >= 2) {
+        const multiTop = candidates.filter(
+          (c) =>
+            c.placement.intersections === bestMove.placement.intersections &&
+            c.placement.score >= bestMove.placement.score - 10
+        );
+        const pickLimit = Math.min(multiTop.length, 2);
+        if (pickLimit > 1 && rng.nextFloat() < 0.25) {
+          chosen = multiTop[1];
+        }
+      } else {
+        const nearTop = candidates.filter(
+          (c) => c.placement.score >= bestMove.placement.score - 10
+        );
+        const pickLimit = Math.min(nearTop.length, 4);
+        if (pickLimit > 1) {
+          chosen = nearTop[rng.nextInt(0, pickLimit - 1)];
+        }
+      }
+
+      board.commitPlacement(chosen.entry, chosen.placement);
+      activePool.splice(chosen.poolIndex, 1);
+    }
+
+    // Bonus loop-closer pass: while under maxWords, tuck in any 2+-crossing word that adds zero grid area
+    while (board.getMetrics().wordCount < maxWords && activePool.length > 0) {
+      let bestBonus = null;
+      for (let i = 0; i < activePool.length; i++) {
+        const entry = activePool[i];
+        const placement = board.findBestPlacement(entry.word);
+        if (!placement || placement.intersections < 2 || placement.areaDelta > 0) continue;
+        if (
+          !bestBonus ||
+          placement.score > bestBonus.placement.score ||
+          (placement.score === bestBonus.placement.score && entry.word < bestBonus.entry.word)
+        ) {
+          bestBonus = { poolIndex: i, entry, placement };
+        }
+      }
+      if (!bestBonus) break;
+      board.commitPlacement(bestBonus.entry, bestBonus.placement);
+      activePool.splice(bestBonus.poolIndex, 1);
     }
 
     return board;
   }
 
   /**
-   * Scores a finalized layout so Best-of-K picks compact, interconnected, balanced grids.
+   * Scores a finalized layout so Best-of-K selects heavily interlocked, compact NYT Mini grids.
    */
   function scoreLayout(puzzle) {
     const area = puzzle.rows * puzzle.cols;
+    const fillRatio = puzzle.stats.fillRatio;
+    const crossingsRatio = puzzle.stats.intersectionCount / puzzle.stats.wordCount;
     const aspectDiff = Math.abs(puzzle.rows - puzzle.cols);
     const dirDiff = Math.abs(puzzle.stats.acrossCount - puzzle.stats.downCount);
     return (
-      puzzle.stats.wordCount * 20 +
-      puzzle.stats.intersectionCount * 15 -
-      area * 0.4 -
-      aspectDiff * 4 -
+      crossingsRatio * 200 +
+      fillRatio * 120 +
+      puzzle.stats.wordCount * 8 -
+      area * 0.35 -
+      aspectDiff * 6 -
       dirDiff * 3
     );
   }
@@ -497,7 +573,7 @@
   /**
    * Independent integrity validator:
    *  1. Every maximal contiguous horizontal/vertical run of length >= 2 must match a placed clue exactly.
-   *  2. Every placed clue must match the letters on the grid and have empty end-caps.
+   *  2. Every placed clue must match the letters on the grid.
    *  3. All non-null grid cells must form a single connected component.
    */
   function validatePuzzle(puzzle) {
@@ -519,7 +595,6 @@
       expectedDown.set(c.row + ',' + c.col + ':' + c.length, c.word);
     }
 
-    // Extract every contiguous horizontal run of length >= 2
     const foundAcross = new Map();
     for (let r = 0; r < rows; r++) {
       let c = 0;
@@ -550,7 +625,6 @@
       );
     }
 
-    // Extract every contiguous vertical run of length >= 2
     const foundDown = new Map();
     for (let c = 0; c < cols; c++) {
       let r = 0;
@@ -664,7 +738,15 @@
         totalAttempts++;
         const attemptIndex = attemptOffset + k;
         const subSeed = prng.deriveSeed(baseSeed, attemptIndex);
-        const board = runSingleAttempt(entries, attemptIndex, subSeed, targetCount, gridSizeLimit);
+        const board = runSingleAttempt(
+          entries,
+          attemptIndex,
+          subSeed,
+          targetCount,
+          effectiveMaxWords,
+          gridSizeLimit,
+          opts.workingPoolSize
+        );
         const puzzle = board.finalize(baseSeed, totalAttempts, null);
         const check = validatePuzzle(puzzle);
 
@@ -693,7 +775,7 @@
       return bestValid !== null;
     }
 
-    // Tier 3: Deterministic multi-attempt search within strict grid bounds
+    // Tier 3: Deterministic multi-attempt search within tight NYT Mini grid bounds (<= 11x11)
     executeSearchPhase(opts.maxAttempts, opts.maxGridSize, 0);
 
     // Tier 4: Graceful bounding-box relaxation if strict bounds couldn't reach minWords

@@ -12,6 +12,8 @@
     let state = null;
     let cellButtons = [];
     let clueItems = new Map();
+    let pendingConfirmHandler = null;
+    let pendingCancelHandler = null;
 
     function setBanner(message, tone) {
       const el = elements.statusBanner;
@@ -24,14 +26,66 @@
       el.className = 'status-banner ' + (tone ? 'tone-' + tone : 'tone-info');
     }
 
-    function render(gameState) {
+    function showConfirmBanner(message, confirmLabel, onConfirm, onCancel) {
+      elements.confirmMessage.textContent = message;
+      elements.confirmSwitchBtn.textContent = confirmLabel || 'Switch Theme';
+      pendingConfirmHandler = onConfirm || null;
+      pendingCancelHandler = onCancel || null;
+      elements.confirmBanner.classList.remove('is-hidden');
+    }
+
+    function hideConfirmBanner() {
+      pendingConfirmHandler = null;
+      pendingCancelHandler = null;
+      elements.confirmBanner.classList.add('is-hidden');
+    }
+
+    if (elements.confirmSwitchBtn) {
+      elements.confirmSwitchBtn.addEventListener('click', function () {
+        const handler = pendingConfirmHandler;
+        hideConfirmBanner();
+        if (handler) handler();
+      });
+    }
+
+    if (elements.cancelSwitchBtn) {
+      elements.cancelSwitchBtn.addEventListener('click', function () {
+        const handler = pendingCancelHandler;
+        hideConfirmBanner();
+        if (handler) handler();
+        focusGrid();
+      });
+    }
+
+    function setActiveThemeTab(themeId) {
+      if (!elements.themeTabs) return;
+      for (let i = 0; i < elements.themeTabs.length; i++) {
+        const tab = elements.themeTabs[i];
+        const selected = tab.dataset.themeId === themeId;
+        tab.classList.toggle('is-selected', selected);
+        tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      }
+    }
+
+    function render(gameState, themeLabel) {
       state = gameState;
       const { puzzle } = state;
 
+      hideConfirmBanner();
+
       // Update header metadata
       elements.seedLabel.textContent = 'Seed #' + puzzle.seed;
+      const prefix = themeLabel ? themeLabel + ' · ' : '';
       elements.metaLabel.textContent =
-        puzzle.stats.wordCount + ' words · ' + puzzle.rows + '×' + puzzle.cols;
+        prefix +
+        puzzle.stats.wordCount +
+        ' words · ' +
+        puzzle.rows +
+        '×' +
+        puzzle.cols +
+        ' · ' +
+        puzzle.stats.intersectionCount +
+        ' crossings';
 
       if (puzzle.stats.warning) {
         setBanner(puzzle.stats.warning, 'warning');
@@ -39,6 +93,7 @@
         setBanner('', null);
       }
 
+      clueItems = new Map();
       buildGrid(puzzle);
       buildClueList(elements.acrossList, puzzle.clues.across);
       buildClueList(elements.downList, puzzle.clues.down);
@@ -165,7 +220,6 @@
         }
       }
 
-      // Sync cells
       for (let r = 0; r < puzzle.rows; r++) {
         for (let c = 0; c < puzzle.cols; c++) {
           const btn = cellButtons[r][c];
@@ -188,7 +242,6 @@
         }
       }
 
-      // Sync active clue bar
       if (activeClue) {
         const dirLabel = activeClue.direction === 'across' ? 'Across' : 'Down';
         elements.activeClueTag.textContent = activeClue.number + ' ' + dirLabel;
@@ -198,7 +251,6 @@
         elements.activeClueText.textContent = 'Click any square to begin solving.';
       }
 
-      // Sync clue lists
       const allClues = puzzle.clues.across.concat(puzzle.clues.down);
       for (let i = 0; i < allClues.length; i++) {
         const clue = allClues[i];
@@ -224,8 +276,6 @@
       if (!state) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
-      // Ignore keystrokes when a button/input outside the grid has explicit focus on Enter/Space?
-      // If user is typing letters anywhere while not in a text input, route cleanly to the board!
       const tag = event.target && event.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -234,6 +284,7 @@
       // Letters A-Z
       if (/^[a-zA-Z]$/.test(key)) {
         event.preventDefault();
+        hideConfirmBanner();
         if (state.inputLetter(key)) {
           syncView({ scrollClue: true });
         }
@@ -257,9 +308,13 @@
         return;
       }
 
-      // Space toggles Across / Down (unless user focused a control button in the header)
+      // Space toggles Across / Down (unless focused on header controls, tabs, or confirmation buttons)
       if (key === ' ' || event.code === 'Space') {
-        if (event.target && event.target.closest && event.target.closest('.controls')) {
+        if (
+          event.target &&
+          event.target.closest &&
+          event.target.closest('.controls, .theme-switcher, .confirm-banner')
+        ) {
           return;
         }
         event.preventDefault();
@@ -269,7 +324,6 @@
         return;
       }
 
-      // Arrow keys
       if (key === 'ArrowRight') {
         event.preventDefault();
         if (state.moveByArrow(0, 1)) syncView({ scrollClue: true });
@@ -291,7 +345,6 @@
         return;
       }
 
-      // Tab / Shift+Tab jumps between clues
       if (key === 'Tab') {
         event.preventDefault();
         if (state.cycleClue(event.shiftKey ? -1 : 1)) {
@@ -303,6 +356,7 @@
 
     function runCheck() {
       if (!state) return;
+      hideConfirmBanner();
       const result = state.checkPuzzle();
       syncView({ scrollClue: false });
 
@@ -334,6 +388,9 @@
       render,
       runCheck,
       setBanner,
+      showConfirmBanner,
+      hideConfirmBanner,
+      setActiveThemeTab,
       focusGrid
     };
   }

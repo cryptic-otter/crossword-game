@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Crossword Generator Automated Tests</title>
+  <title>Crossword Generator Automated Tests (v2)</title>
   <style>
     body { font-family: system-ui, sans-serif; padding: 24px; background: #faf8f4; color: #1a1917; }
     h1 { font-family: Georgia, serif; margin-top: 0; }
@@ -13,11 +13,11 @@
   </style>
 </head>
 <body>
-  <h1>Crossword Generator &amp; State Test Suite</h1>
+  <h1>Crossword Generator &amp; Sports Themes Test Suite (v2)</h1>
   <div id="summary" class="summary">Running tests…</div>
   <pre id="output"></pre>
 
-  <script src="../data/words-fallback.js"></script>
+  <script src="../data/themes-fallback.js"></script>
   <script src="../src/prng.js"></script>
   <script src="../src/generator.js"></script>
   <script src="../src/state.js"></script>
@@ -40,9 +40,9 @@
       }
 
       function assertDeepEqual(a, b, msg) {
-        const sa = JSON.stringify(a);
-        const sb = JSON.stringify(b);
-        if (sa !== sb) throw new Error((msg ? msg + ': ' : '') + 'Deep equality failed');
+        if (JSON.stringify(a) !== JSON.stringify(b)) {
+          throw new Error((msg ? msg + ': ' : '') + 'Deep equality failed');
+        }
       }
 
       function test(name, fn) {
@@ -59,38 +59,60 @@
       const generator = window.Crossword.generator;
       const stateMod = window.Crossword.state;
 
-      let words = window.Crossword.FALLBACK_WORDS;
+      let catalog = window.Crossword.FALLBACK_THEMES;
       let fetchedJson = null;
       try {
-        const res = await fetch('../data/words.json', { cache: 'no-store' });
+        const res = await fetch('../data/themes.json', { cache: 'no-store' });
         if (res.ok) {
           fetchedJson = await res.json();
-          words = fetchedJson;
+          catalog = fetchedJson;
         }
       } catch (_err) {
         // file:// fallback
       }
 
-      test('Dataset has ~40 unique valid words and matches fallback', () => {
-        assert(words.length >= 40 && words.length <= 50, 'Expected ~40 words, got ' + words.length);
-        const normalized = generator.normalizeEntries(words);
-        assertStrictEqual(normalized.length, words.length, 'Invalid or duplicate words found');
+      function buildAllPool(cat) {
+        const lists = [cat.nba.words, cat.nfl.words, cat.mlb.words];
+        const maxLen = Math.max(lists[0].length, lists[1].length, lists[2].length);
+        const merged = [];
+        for (let i = 0; i < maxLen; i++) {
+          for (let j = 0; j < lists.length; j++) {
+            if (i < lists[j].length) merged.push(lists[j][i]);
+          }
+        }
+        return merged;
+      }
+
+      const themePools = {
+        all: buildAllPool(catalog),
+        nba: catalog.nba.words,
+        nfl: catalog.nfl.words,
+        mlb: catalog.mlb.words
+      };
+
+      test('Sports datasets (NBA, NFL, MLB) are valid, unique, and match fallback exactly', () => {
+        ['nba', 'nfl', 'mlb'].forEach((id) => {
+          const list = catalog[id].words;
+          assert(list.length >= 55 && list.length <= 75, id + ' expected ~60 words, got ' + list.length);
+          const normalized = generator.normalizeEntries(list);
+          assertStrictEqual(normalized.length, list.length, 'Invalid or duplicate entries in ' + id);
+        });
         if (fetchedJson) {
-          assertDeepEqual(fetchedJson, window.Crossword.FALLBACK_WORDS, 'words.json and words-fallback.js differ');
+          assertDeepEqual(fetchedJson, window.Crossword.FALLBACK_THEMES, 'themes.json and themes-fallback.js differ');
         }
       });
 
-      test('Determinism: same seed produces byte-identical puzzles', () => {
-        const p1 = generator.generatePuzzle(words, { seed: 1001 });
-        const p2 = generator.generatePuzzle(words, { seed: 1001 });
+      test('Determinism: same (theme, seed) produces byte-identical puzzles', () => {
+        const p1 = generator.generatePuzzle(themePools.nba, { seed: 42424 });
+        const p2 = generator.generatePuzzle(themePools.nba, { seed: 42424 });
         assertStrictEqual(p1.ok, true);
         assertDeepEqual(p1, p2);
       });
 
       test('Diversity: 20 consecutive seeds produce 20 distinct layouts', () => {
         const sigs = new Set();
-        for (let seed = 1001; seed <= 1020; seed++) {
-          const p = generator.generatePuzzle(words, { seed });
+        for (let seed = 20001; seed <= 20020; seed++) {
+          const p = generator.generatePuzzle(themePools.all, { seed });
           assertStrictEqual(p.ok, true);
           const sig = p.clues.across.concat(p.clues.down)
             .map((c) => c.word + '@' + c.row + ',' + c.col + c.direction[0])
@@ -100,27 +122,84 @@
         assertStrictEqual(sigs.size, 20, 'Expected 20 distinct layouts');
       });
 
-      test('Stress test: 100 consecutive seeds all produce valid, connected, collision-free 10-15 word grids', () => {
-        let minPlaced = Infinity;
-        let maxPlaced = -Infinity;
-        let totalIntersections = 0;
+      test('Dense NYT Mini stress test: 100 seeds across All Sports, NBA, NFL, and MLB', () => {
+        const suitePlan = [
+          { id: 'all', count: 40, baseSeed: 30001 },
+          { id: 'nba', count: 25, baseSeed: 40001 },
+          { id: 'nfl', count: 25, baseSeed: 50001 },
+          { id: 'mlb', count: 25, baseSeed: 60001 }
+        ];
 
-        for (let seed = 1001; seed < 1101; seed++) {
-          const puzzle = generator.generatePuzzle(words, { seed, minWords: 10, maxWords: 15 });
-          assertStrictEqual(puzzle.ok, true, 'Seed ' + seed + ' failed');
-          assert(puzzle.stats.wordCount >= 10 && puzzle.stats.wordCount <= 15, 'Seed ' + seed + ' count ' + puzzle.stats.wordCount);
-          assertStrictEqual(puzzle.stats.warning, null, 'Seed ' + seed + ' warning: ' + puzzle.stats.warning);
-          const validation = generator.validatePuzzle(puzzle);
-          assertStrictEqual(validation.valid, true, 'Seed ' + seed + ' invalid: ' + validation.errors.join('; '));
-          minPlaced = Math.min(minPlaced, puzzle.stats.wordCount);
-          maxPlaced = Math.max(maxPlaced, puzzle.stats.wordCount);
-          totalIntersections += puzzle.stats.intersectionCount;
-        }
-        lines.push('      [100 seeds verified: wordCount ' + minPlaced + '-' + maxPlaced + ', avg intersections ' + (totalIntersections / 100).toFixed(1) + ']');
+        suitePlan.forEach((plan) => {
+          let minWords = Infinity;
+          let maxWords = -Infinity;
+          let maxDim = 0;
+          let sumCrossingsPerWord = 0;
+          let sumFillRatio = 0;
+
+          for (let i = 0; i < plan.count; i++) {
+            const seed = plan.baseSeed + i;
+            const puzzle = generator.generatePuzzle(themePools[plan.id], {
+              seed,
+              minWords: 8,
+              maxWords: 12,
+              maxGridSize: 11
+            });
+            assertStrictEqual(puzzle.ok, true, plan.id + ' seed ' + seed + ' failed');
+            assert(
+              puzzle.stats.wordCount >= 8 && puzzle.stats.wordCount <= 12,
+              plan.id + ' seed ' + seed + ' wordCount ' + puzzle.stats.wordCount
+            );
+            assert(
+              puzzle.rows <= 11 && puzzle.cols <= 11,
+              plan.id + ' seed ' + seed + ' exceeded 11x11 (' + puzzle.rows + 'x' + puzzle.cols + ')'
+            );
+            assertStrictEqual(puzzle.stats.warning, null, plan.id + ' seed ' + seed + ' warning: ' + puzzle.stats.warning);
+
+            const validation = generator.validatePuzzle(puzzle);
+            assertStrictEqual(validation.valid, true, plan.id + ' seed ' + seed + ' invalid: ' + validation.errors.join('; '));
+
+            minWords = Math.min(minWords, puzzle.stats.wordCount);
+            maxWords = Math.max(maxWords, puzzle.stats.wordCount);
+            maxDim = Math.max(maxDim, puzzle.rows, puzzle.cols);
+            sumCrossingsPerWord += puzzle.stats.crossingsPerWord;
+            sumFillRatio += puzzle.stats.fillRatio;
+          }
+
+          const avgCPW = sumCrossingsPerWord / plan.count;
+          const avgFill = (sumFillRatio / plan.count) * 100;
+          lines.push(
+            '      [' +
+              plan.id.toUpperCase() +
+              ' (' +
+              plan.count +
+              ' seeds): ' +
+              minWords +
+              '-' +
+              maxWords +
+              ' words, max ' +
+              maxDim +
+              'x' +
+              maxDim +
+              ', avg ' +
+              avgCPW.toFixed(2) +
+              ' crossings/word, avg fill ' +
+              avgFill.toFixed(1) +
+              '%]'
+          );
+          assert(
+            avgCPW >= 2.05,
+            plan.id + ' average crossings/word too low: ' + avgCPW.toFixed(2) + ' (expected >= 2.05)'
+          );
+          assert(
+            avgFill >= 45,
+            plan.id + ' average fill too low: ' + avgFill.toFixed(1) + '% (expected >= 45%)'
+          );
+        });
       });
 
       test('Standard crossword numbering: reading order & shared start numbers', () => {
-        const puzzle = generator.generatePuzzle(words, { seed: 1007 });
+        const puzzle = generator.generatePuzzle(themePools.nfl, { seed: 50007 });
         assertStrictEqual(puzzle.ok, true);
         let expectedNum = 1;
         for (let r = 0; r < puzzle.rows; r++) {
@@ -167,13 +246,16 @@
         assert(typeof result.error === 'string' && result.error.length > 0);
       });
 
-      test('Game state: NYT-style Backspace, typing advance, Space toggle, and Check Puzzle', () => {
-        const puzzle = generator.generatePuzzle(words, { seed: 1001 });
+      test('Game state: hasUserEntries(), NYT-style Backspace, typing advance, Space toggle, Check Puzzle', () => {
+        const puzzle = generator.generatePuzzle(themePools.mlb, { seed: 60005 });
         const game = stateMod.createGameState(puzzle);
+        assertStrictEqual(game.hasUserEntries(), false);
+
         const firstClue = game.getActiveClue();
         const cells = game.getClueCells(firstClue);
 
         game.inputLetter('a');
+        assertStrictEqual(game.hasUserEntries(), true);
         assertStrictEqual(game.entries[cells[0].row][cells[0].col], 'A');
         assertDeepEqual(game.getActiveCell(), cells[1]);
 
@@ -181,16 +263,17 @@
         assertStrictEqual(game.entries[cells[1].row][cells[1].col], 'Z');
         assertDeepEqual(game.getActiveCell(), cells[2]);
 
-        // NYT Backspace on EMPTY cell -> steps back to cells[1] and clears it
+        // NYT Backspace on EMPTY cell -> moves back and clears previous cell
         game.handleBackspace();
         assertDeepEqual(game.getActiveCell(), cells[1]);
         assertStrictEqual(game.entries[cells[1].row][cells[1].col], '');
 
-        // NYT Backspace on FILLED cell -> clears in place and STAYS on cells[0]
+        // NYT Backspace on FILLED cell -> clears in place and stays
         game.selectCell(cells[0].row, cells[0].col);
         game.handleBackspace();
         assertStrictEqual(game.entries[cells[0].row][cells[0].col], '');
         assertDeepEqual(game.getActiveCell(), cells[0]);
+        assertStrictEqual(game.hasUserEntries(), false);
 
         // Space / click toggle on intersection
         let inter = null;
@@ -208,16 +291,15 @@
         game.selectCell(inter.row, inter.col, { toggleIfSame: true });
         assertStrictEqual(game.getDirection(), 'across');
 
-        // Fill all cells -> solved
+        // Solve full puzzle
         for (let r = 0; r < puzzle.rows; r++) {
           for (let c = 0; c < puzzle.cols; c++) {
             if (puzzle.grid[r][c]) game.entries[r][c] = puzzle.grid[r][c].solution;
           }
         }
-        const solved = game.checkPuzzle();
-        assertStrictEqual(solved.isSolved, true);
+        assertStrictEqual(game.checkPuzzle().isSolved, true);
 
-        // Introduce 1 mistake -> detected
+        // 1 typo caught
         game.entries[cells[0].row][cells[0].col] = puzzle.grid[cells[0].row][cells[0].col].solution === 'X' ? 'Y' : 'X';
         const errCheck = game.checkPuzzle();
         assertStrictEqual(errCheck.isSolved, false);
@@ -226,7 +308,7 @@
 
       outputEl.textContent = lines.join('\n');
       summaryEl.textContent = failed === 0
-        ? 'ALL ' + passed + ' TESTS PASSED (JSON source: ' + (fetchedJson ? 'data/words.json' : 'fallback') + ')'
+        ? 'ALL ' + passed + ' TESTS PASSED (JSON source: ' + (fetchedJson ? 'data/themes.json' : 'fallback') + ')'
         : failed + ' FAILED, ' + passed + ' PASSED';
       summaryEl.className = 'summary ' + (failed === 0 ? 'pass' : 'fail');
       document.title = (failed === 0 ? 'PASS: ' : 'FAIL: ') + passed + ' passed, ' + failed + ' failed';

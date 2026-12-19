@@ -240,6 +240,15 @@
       return cells.length > 0 && cells.every((pos) => entries[pos.row][pos.col] !== '');
     }
 
+    function hasUserEntries() {
+      for (let r = 0; r < puzzle.rows; r++) {
+        for (let c = 0; c < puzzle.cols; c++) {
+          if (entries[r][c] !== '') return true;
+        }
+      }
+      return false;
+    }
+
     function checkPuzzle() {
       let correct = 0;
       let incorrect = 0;
@@ -284,6 +293,7 @@
       getCrossingClue,
       getClueCells,
       isClueFilled,
+      hasUserEntries,
       selectCell,
       toggleDirection,
       selectClue,

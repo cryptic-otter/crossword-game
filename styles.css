@@ -8,12 +8,16 @@
   --border-grid: #2b2926;
   --void-fill: #1b1a18;
 
+  /* NYT-style board highlights (kept crisp and consistent across all themes) */
   --highlight-word: #d6ebff;
   --highlight-active: #ffe066;
   --highlight-crossing: #f1eee7;
 
+  /* Themeable header & control accents (default: All Sports) */
   --accent-primary: #1f4e79;
   --accent-primary-hover: #173d60;
+  --accent-soft: #e9f3fe;
+  --accent-border: #bdd6ef;
 
   --correct-bg: #dcf4e2;
   --correct-ink: #165934;
@@ -24,6 +28,35 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --shadow-card: 0 2px 10px rgba(26, 25, 23, 0.05);
+}
+
+/* Subtle league accent palettes */
+body[data-theme="all"] {
+  --accent-primary: #1f4e79;
+  --accent-primary-hover: #173d60;
+  --accent-soft: #e9f3fe;
+  --accent-border: #bdd6ef;
+}
+
+body[data-theme="nba"] {
+  --accent-primary: #c85219;
+  --accent-primary-hover: #a74110;
+  --accent-soft: #fdf1ea;
+  --accent-border: #efc4ad;
+}
+
+body[data-theme="nfl"] {
+  --accent-primary: #1b365d;
+  --accent-primary-hover: #122644;
+  --accent-soft: #eaf0f8;
+  --accent-border: #bacae0;
+}
+
+body[data-theme="mlb"] {
+  --accent-primary: #a61c2e;
+  --accent-primary-hover: #861524;
+  --accent-soft: #fcedef;
+  --accent-border: #e9bbc2;
 }
 
 *,
@@ -51,13 +84,19 @@ body {
 /* Header / Masthead */
 .masthead {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--ink-primary);
+  margin-bottom: 18px;
+}
+
+.masthead-top {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 16px;
-  border-bottom: 2px solid var(--ink-primary);
-  margin-bottom: 18px;
 }
 
 .masthead-brand {
@@ -77,6 +116,7 @@ body {
 
 .masthead-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   font-size: 0.85rem;
@@ -94,6 +134,62 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Segmented Theme Switcher */
+.theme-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-bar-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-secondary);
+}
+
+.theme-switcher {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background-color: #ebe6dc;
+  border: 1px solid #dbd4c7;
+}
+
+.theme-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.theme-tab:hover {
+  color: var(--ink-primary);
+  background-color: rgba(255, 255, 255, 0.55);
+}
+
+.theme-tab:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.theme-tab.is-selected {
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(26, 25, 23, 0.18);
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -109,6 +205,11 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, transform 80ms ease;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.84rem;
 }
 
 .btn:active {
@@ -138,6 +239,33 @@ body {
 .btn-secondary:hover {
   background-color: #f0ece3;
   border-color: #a9a192;
+}
+
+/* Inline Confirmation Banner (theme switch with unsaved progress) */
+.confirm-banner {
+  margin-bottom: 16px;
+  padding: 11px 16px;
+  border-radius: var(--radius-sm);
+  background-color: #fff8e6;
+  border: 1px solid #e7cd8a;
+  color: #5c4308;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.confirm-banner.is-hidden {
+  display: none;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Status Banner */
@@ -201,10 +329,11 @@ body {
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  background-color: #e9f3fe;
-  border: 1px solid #c4def7;
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   border-radius: var(--radius-sm);
   font-size: 0.96rem;
+  transition: background-color 150ms ease, border-color 150ms ease;
 }
 
 .active-clue-tag {
@@ -215,7 +344,7 @@ body {
   letter-spacing: 0.04em;
   color: var(--accent-primary);
   background: #ffffff;
-  border: 1px solid #bdd6ef;
+  border: 1px solid var(--accent-border);
   padding: 2px 8px;
   border-radius: 4px;
 }
@@ -237,12 +366,12 @@ body {
 }
 
 .crossword-grid {
-  --grid-cols: 13;
-  --grid-rows: 13;
+  --grid-cols: 10;
+  --grid-rows: 10;
   --cell-size: clamp(
-    24px,
-    min(4.2vw, calc(540px / var(--grid-cols)), calc(520px / var(--grid-rows))),
-    44px
+    28px,
+    min(4.8vw, calc(500px / var(--grid-cols)), calc(480px / var(--grid-rows))),
+    48px
   );
 
   display: grid;
@@ -256,7 +385,7 @@ body {
 }
 
 .crossword-grid:focus-visible {
-  box-shadow: 0 0 0 3px rgba(31, 78, 121, 0.35);
+  box-shadow: 0 0 0 3px rgba(31, 78, 121, 0.3);
 }
 
 .cell {
@@ -293,7 +422,7 @@ body {
 
 .cell-playable.is-active {
   background-color: var(--highlight-active);
-  box-shadow: inset 0 0 0 2px var(--accent-primary);
+  box-shadow: inset 0 0 0 2px #1f4e79;
   z-index: 1;
 }
 
@@ -336,7 +465,7 @@ body {
   position: absolute;
   top: 2px;
   left: 3px;
-  font-size: clamp(8px, calc(var(--cell-size) * 0.24), 11px);
+  font-size: clamp(9px, calc(var(--cell-size) * 0.23), 12px);
   font-weight: 700;
   line-height: 1;
   color: var(--ink-secondary);
@@ -344,7 +473,7 @@ body {
 }
 
 .cell-letter {
-  font-size: clamp(14px, calc(var(--cell-size) * 0.56), 22px);
+  font-size: clamp(15px, calc(var(--cell-size) * 0.56), 24px);
   font-weight: 700;
   line-height: 1;
   padding-top: 4px;
@@ -384,7 +513,7 @@ body {
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  max-height: 580px;
+  max-height: 560px;
   overflow: hidden;
 }
 
@@ -493,6 +622,6 @@ body {
   }
 
   .crossword-grid {
-    --cell-size: clamp(22px, calc((100vw - 48px) / var(--grid-cols)), 38px);
+    --cell-size: clamp(24px, calc((100vw - 48px) / var(--grid-cols)), 42px);
   }
 }
